@@ -257,7 +257,10 @@ def hardware_thread(end_event, hw_queue) -> None:
   is_unsupported_combo = COMMA_HARDWARE and HARDWARE.get_device_type() == "tici" and build_metadata.channel_type != "tici"
   startup_conditions["not_tici"] = not is_unsupported_combo
   onroad_conditions["not_tici"] = not is_unsupported_combo
-  set_offroad_alert_if_changed("Offroad_TiciSupport", is_unsupported_combo, extra_text=build_metadata.channel)
+
+  # kp: show welcome banner briefly at boot, then auto-clear
+  welcome_start_ts = time.monotonic()
+  WELCOME_DURATION_S = 3.0
 
   while not end_event.is_set():
     sm.update(PANDA_STATES_TIMEOUT)
@@ -378,6 +381,10 @@ def hardware_thread(end_event, hw_queue) -> None:
     offroad_mode = params.get_bool("OffroadMode")
     startup_conditions["not_always_offroad"] = not offroad_mode
     onroad_conditions["not_always_offroad"] = not offroad_mode
+
+    # kp: Offroad_TiciSupport is repurposed as a startup welcome banner
+    welcome_show = (time.monotonic() - welcome_start_ts) < WELCOME_DURATION_S
+    set_offroad_alert_if_changed("Offroad_TiciSupport", welcome_show)
 
     # if the temperature enters the danger zone, go offroad to cool down
     onroad_conditions["device_temp_good"] = thermal_status < ThermalStatus.critical
