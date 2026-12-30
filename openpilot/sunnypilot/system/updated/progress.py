@@ -1,12 +1,14 @@
 """
-kp: shows how far an update download is, in the UpdaterProgress param. This only watches: nothing here may fail an update,
-so every progress step swallows its own errors and commands behave exactly like updated.run().
+kp: shows how far an update is, in the UpdaterProgress (download) and UpdaterUnpackProgress (unpacking) params.
+This only watches: nothing here may fail an update, so every progress step swallows its own errors and commands
+behave exactly like updated.run().
 """
 import contextlib
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -18,6 +20,7 @@ from openpilot.common.swaglog import cloudlog
 
 WRITE_INTERVAL = 2.0  # seconds; params are files on flash
 MB = 1e6
+DOWNLOAD, UNPACK = "UpdaterProgress", "UpdaterUnpackProgress"
 UNITS = {"bytes": 1.0, "KiB": 2.**10, "MiB": 2.**20, "GiB": 2.**30}
 GIT_RE = re.compile(r"(Receiving objects|Resolving deltas|Updating files):\s+(\d+)% \(\d+/\d+\)(?:, ([\d.]+) (bytes|KiB|MiB|GiB))?")
 AGNOS_RE = re.compile(r"Installing (\S+): (\d+)")
@@ -41,18 +44,22 @@ class UpdateProgress:
   def __init__(self, params, checkout: str):
     self._params = params
     self._checkout = Path(checkout)
-    self._last_write = float("-inf")
-    self._last_text = ""
+    self._last_write = dict.fromkeys((DOWNLOAD, UNPACK), float("-inf"))
+    self._last_text = dict.fromkeys((DOWNLOAD, UNPACK), "")
     self._git_done = 0.0  # bytes from git transfers that already finished
     self._git_current = 0.0
-    self._show("", force=True)
+    try:
+      for key in (DOWNLOAD, UNPACK):  # left over from an interrupted update
+        self._params.put(key, "")
+    except Exception:
+      cloudlog.exception("update progress failed")
 
-  def _show(self, text: str, force: bool = False) -> None:
+  def _show(self, text: str, key: str = DOWNLOAD, force: bool = False) -> None:
     try:
       now = time.monotonic()
-      if text != self._last_text and (force or now - self._last_write >= WRITE_INTERVAL):
-        self._params.put("UpdaterProgress", text)
-        self._last_write, self._last_text = now, text
+      if text != self._last_text[key] and (force or now - self._last_write[key] >= WRITE_INTERVAL):
+        self._params.put(key, text)
+        self._last_write[key], self._last_text[key] = now, text
     except Exception:
       cloudlog.exception("update progress failed")
 
@@ -63,7 +70,7 @@ class UpdateProgress:
       return
     stage, percent, amount, unit = m.groups()
     if stage != "Receiving objects":
-      self._show(f"1/3 unpacking code {percent}%")
+      self._show(f"1/3 code {percent}%", UNPACK)
       return
     received = float(amount) * UNITS[unit] if amount else 0.0
     if received < self._git_current:  # the next repository started
@@ -101,17 +108,19 @@ class UpdateProgress:
     return output
 
   # step 2: models. the sizes are in the checkout, and the files grow on disk
-  def _model_sizes(self) -> dict[str, int]:
+  def _model_sizes(self) -> tuple[dict[str, int], dict[Path, int]]:
+    """download size by object, and unpacked size by file"""
     def git(*args):
       return subprocess.run(["git", *args], cwd=self._checkout, capture_output=True, check=False).stdout.decode()
     exclude = [p for p in git("config", "-f", ".lfsconfig", "--get", "lfs.fetchexclude").strip().split(",") if p]
-    sizes = {}
+    sizes: dict[str, int] = {}
+    files: dict[Path, int] = {}
     for name in git("ls-files", "-z", ":(attr:filter=lfs)").split("\0"):
       path = self._checkout / name
       if name and path.is_file() and path.stat().st_size < 1024 and not any(fnmatch(name, p) for p in exclude):
         if m := POINTER_RE.match(path.read_bytes()):
-          sizes[m[1].decode()] = int(m[2])
-    return sizes
+          sizes[m[1].decode()] = files[path] = int(m[2])
+    return sizes, files
 
   def _model_bytes(self, sizes: dict[str, int]) -> int:
     done = 0
@@ -131,11 +140,14 @@ class UpdateProgress:
 
     def watch():
       try:
-        sizes = self._model_sizes()
-        total = sum(sizes.values())
+        sizes, files = self._model_sizes()
+        total, unpacked_total = sum(sizes.values()), sum(files.values())
         while total and not stop.wait(0.5):
           done = self._model_bytes(sizes)
           self._show(f"2/3 models {100 * done // total}%, {done / MB:.0f} of {total / MB:.0f} MB")
+          if done == total:  # now they are copied into place
+            unpacked = sum(size for path, size in files.items() if path.stat().st_size == size)
+            self._show(f"2/3 models {100 * unpacked // unpacked_total}%", UNPACK)
       except Exception:
         cloudlog.exception("update progress failed")
 
@@ -147,9 +159,25 @@ class UpdateProgress:
       stop.set()
       thread.join(timeout=5)
 
-  # step 3: system. agnos.py prints how much of each partition it has written
+  # step 3: system. agnos.py downloads, unpacks and writes at the same time, and prints how much of each partition it wrote
   @contextlib.contextmanager
   def system(self, manifest_path: str):
+    from openpilot.common.hardware.comma import agnos
+    progress = self
+
+    class CountingDownload(agnos.StreamingDecompressor):
+      """the same download, counting the compressed bytes as they arrive"""
+      def __init__(self, url: str) -> None:
+        super().__init__(url)
+        self.it = self._counted(self.it)
+
+      def _counted(self, chunks):
+        done = 0
+        for chunk in chunks:
+          done += len(chunk)
+          progress._on_system_download(done, self.req.headers.get("Content-Length"))
+          yield chunk
+
     before, sizes, total = {}, {}, 0
     try:
       for partition in json.loads(Path(manifest_path).read_text()):
@@ -162,8 +190,42 @@ class UpdateProgress:
       m = AGNOS_RE.search(text)
       if m and m[1] in sizes:
         done = before[m[1]] + sizes[m[1]] * min(int(m[2]), 100) // 100
-        self._show(f"3/3 system {100 * done // total}%, {done / 1e9:.1f} of {total / 1e9:.1f} GB")
+        self._show(f"3/3 system {100 * done // total}%, {done / 1e9:.1f} of {total / 1e9:.1f} GB", UNPACK)
 
-    self._show("3/3 system 0%", force=True)
-    with contextlib.redirect_stdout(_Tee(sys.stdout, on_text)):
-      yield
+    self._show("3/3 system", force=True)
+    self._show("3/3 system 0%", UNPACK, force=True)
+    original = agnos.StreamingDecompressor
+    agnos.StreamingDecompressor = CountingDownload  # ty: ignore[invalid-assignment]
+    try:
+      with contextlib.redirect_stdout(_Tee(sys.stdout, on_text)):
+        yield
+    finally:
+      agnos.StreamingDecompressor = original
+
+  def _on_system_download(self, done: int, total: str | None) -> None:
+    size = f"{done / MB:.0f} of {int(total) / MB:.0f} MB" if total and total.isdigit() else f"{done / MB:.0f} MB so far"
+    self._show(f"3/3 system {size}")
+
+  # last: the finished checkout is copied to where the next start picks it up
+  def copier(self, source: str):
+    """a copy function for shutil.copytree that counts the files"""
+    done, total = 0, 0
+
+    def count():
+      nonlocal total
+      try:
+        total = sum(not os.path.islink(os.path.join(d, f)) for d, _, files in os.walk(source) for f in files)
+      except Exception:
+        cloudlog.exception("update progress failed")
+
+    self._show("preparing install", UNPACK, force=True)
+    threading.Thread(target=count, daemon=True).start()
+
+    def copy(src, dst):
+      nonlocal done
+      result = shutil.copy2(src, dst)
+      done += 1
+      if total:
+        self._show(f"preparing install {min(100, 100 * done // total)}%", UNPACK)
+      return result
+    return copy

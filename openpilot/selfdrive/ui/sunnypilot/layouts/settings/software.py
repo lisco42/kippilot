@@ -14,6 +14,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.list_view import text_item
 
 from openpilot.system.ui.sunnypilot.widgets.list_view import button_item_sp, toggle_item_sp
 from openpilot.system.ui.sunnypilot.widgets.tree_dialog import TreeOptionDialog, TreeNode, TreeFolder
@@ -46,6 +47,12 @@ class SoftwareLayoutSP(SoftwareLayout):
     self._scroller.add_widget(self._park_update_btn)
     self._scroller._items.remove(self._park_update_btn)
     self._scroller._items.insert(self._scroller._items.index(self._onroad_label) + 1, self._park_update_btn)
+
+    # kp: the download row shows the download, this one the unpacking
+    self._unpack_item = text_item(lambda: tr("Unpacking"), lambda: ui_state.params.get("UpdaterUnpackProgress") or "")
+    self._scroller.add_widget(self._unpack_item)
+    self._scroller._items.remove(self._unpack_item)
+    self._scroller._items.insert(self._scroller._items.index(self._download_btn) + 1, self._unpack_item)
 
   def _on_park_update(self):
     if ui_state.park_update_active:
@@ -117,8 +124,11 @@ class SoftwareLayoutSP(SoftwareLayout):
   def _update_state(self):
     super()._update_state()
     self._update_park_update()
-    if ui_state.params.get("UpdaterState") == "downloading..." and (progress := ui_state.params.get("UpdaterProgress")):
+    updater_state = ui_state.params.get("UpdaterState")
+    if updater_state == "downloading..." and (progress := ui_state.params.get("UpdaterProgress")):
       self._download_btn.action_item.set_value(progress)  # kp
+    self._unpack_item.set_visible(ui_state.is_offroad() and updater_state in ("downloading...", "finalizing update...") and
+                                  bool(ui_state.params.get("UpdaterUnpackProgress")))
     show_advanced = ui_state.params.get_bool("ShowAdvancedControls")
     self.disable_updates_toggle.action_item.set_enabled(ui_state.is_offroad())
     self.disable_updates_toggle.set_visible(show_advanced)
