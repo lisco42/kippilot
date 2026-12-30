@@ -6,23 +6,30 @@ See the LICENSE.md file in the root directory for more details.
 """
 import raylib_nb as rl
 
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiRenderer, DeveloperUiState, get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.sunnypilot.onroad.road_name import RoadNameRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.rocket_fuel import RocketFuel
-from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.smart_cruise_control import SmartCruiseControlRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.turn_signal import TurnSignalController
 from openpilot.selfdrive.ui.sunnypilot.onroad.circular_alerts import CircularAlertsRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.speed_renderer import SpeedRenderer
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer, UI_CONFIG, FONT_SIZES, COLORS, CRUISE_DISABLED_CHAR
+from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 SLA_ACTIVE_COLOR = rl.Color(0x91, 0x9b, 0x95, 0xff)
+
+# kp: device-temperature box colors (green / yellow / red), mirroring the sidebar TEMP indicator
+ThermalStatus = log.DeviceState.ThermalStatus
+TEMP_GOOD_COLOR = rl.Color(128, 216, 166, 255)     # mint green (matches engaged)
+TEMP_WARNING_COLOR = rl.Color(218, 202, 37, 255)   # yellow (matches sidebar WARNING)
+TEMP_DANGER_COLOR = rl.Color(201, 34, 49, 255)     # red (matches sidebar DANGER)
 
 
 class HudRendererSP(HudRenderer):
@@ -31,12 +38,12 @@ class HudRendererSP(HudRenderer):
     self.developer_ui = DeveloperUiRenderer()
     self.road_name_renderer = RoadNameRenderer()
     self.rocket_fuel = RocketFuel()
-    self.speed_limit_renderer = SpeedLimitRenderer()
     self.smart_cruise_control_renderer = SmartCruiseControlRenderer()
     self.turn_signal_controller = TurnSignalController()
     self.circular_alerts_renderer = CircularAlertsRenderer()
     self.speed_renderer = SpeedRenderer()
     self._torque_bar = TorqueBar(scale=3.0, always=True)
+    self._device_temp_failed = False
 
     self.pcm_cruise_speed: bool = True
     self.show_icbm_status: bool = False
@@ -55,7 +62,6 @@ class HudRendererSP(HudRenderer):
 
     super()._update_state()
     self.road_name_renderer.update()
-    self.speed_limit_renderer.update()
     self.smart_cruise_control_renderer.update()
     self.turn_signal_controller.update()
     self.circular_alerts_renderer.update()
@@ -128,8 +134,46 @@ class HudRendererSP(HudRenderer):
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)
 
+  def _draw_device_temp(self, rect: rl.Rectangle) -> None:
+    # kp: device temperature box, top-right corner, mirroring the MAX set-speed box on the left
+    device_state = ui_state.sm['deviceState']
+    thermal_status = device_state.thermalStatus
+    if thermal_status == ThermalStatus.ok:
+      temp_color = TEMP_GOOD_COLOR
+    elif thermal_status == ThermalStatus.overheated:
+      temp_color = TEMP_WARNING_COLOR
+    else:
+      temp_color = TEMP_DANGER_COLOR
+
+    box_w = UI_CONFIG.set_speed_width_imperial
+    box_h = 132
+    x = rect.x + rect.width - 60 - box_w
+    y = rect.y + 45
+
+    temp_rect = rl.Rectangle(x, y, box_w, box_h)
+    rl.draw_rectangle_rounded(temp_rect, 0.35, 10, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(temp_rect, 0.35, 10, 6, COLORS.BORDER_TRANSLUCENT)
+
+    label = tr("TEMP")
+    label_width = measure_text_cached(self._font_semi_bold, label, 36).x
+    rl.draw_text_ex(self._font_semi_bold, label, rl.Vector2(x + (box_w - label_width) / 2, y + 16), 36, 0, COLORS.GREY)
+
+    value = f"{round(device_state.maxTempC)}°"
+    value_width = measure_text_cached(self._font_bold, value, 76).x
+    rl.draw_text_ex(self._font_bold, value, rl.Vector2(x + (box_w - value_width) / 2, y + 48), 76, 0, temp_color)
+
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
+
+    # kp: device-temp box is a new, never-on-car-tested onroad widget. Isolate it so a failure
+    # loses only the temp box, not the rest of the HUD (speed/set-speed), and never the ui
+    # process. Logged once to swaglog. (Belt-and-suspenders with the road-view overlay guard.)
+    if not self._device_temp_failed:
+      try:
+        self._draw_device_temp(rect)
+      except Exception:
+        cloudlog.exception("device temp box render failed; disabling for this session")
+        self._device_temp_failed = True
 
     if ui_state.torque_bar:
       torque_rect = rect
@@ -139,7 +183,6 @@ class HudRendererSP(HudRenderer):
 
     self.developer_ui.render(rect)
     self.road_name_renderer.render(rect)
-    self.speed_limit_renderer.render(rect)
     self.smart_cruise_control_renderer.render(rect)
     self.turn_signal_controller.render(rect)
     self.circular_alerts_renderer.render(rect)

@@ -157,6 +157,11 @@ class TorqueBar(Widget):
     self._torque_line_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._status = StatusFade(0.1)
     self._hidden = False
+    # kp: center-dot geometry, published each frame so the SP confidence indicator can
+    # anchor itself on the steering-arc vertex (None until the bar has rendered once).
+    self.center_dot_pos: tuple[float, float] | None = None
+    self.center_dot_radius: float = 10 // 2 * scale
+    self.center_dot_alpha: float = 0.0
 
   def set_hidden(self, hidden: bool):
     self._hidden = hidden
@@ -257,8 +262,15 @@ class TorqueBar(Widget):
 
     draw_polygon(rect, sl_pts, gradient=gradient)
 
+    # center torque bar dot — publish its geometry every frame (even when the grey dot
+    # itself is hidden during hard steering) so the SP confidence indicator can sit on it
+    dot_y = self._rect.y + self._rect.height - torque_line_offset - torque_line_height / 2
+    dot_radius = 10 // 2 * self._scale
+    self.center_dot_pos = (cx, dot_y)
+    self.center_dot_radius = dot_radius
+    self.center_dot_alpha = line_alpha
+
     # draw center torque bar dot
     if abs(self._torque_filter.x) < 0.5:
-      dot_y = self._rect.y + self._rect.height - torque_line_offset - torque_line_height / 2
-      rl.draw_circle(int(cx), int(dot_y), (10 // 2 * self._scale),
+      rl.draw_circle(int(cx), int(dot_y), dot_radius,
                      rl.Color(182, 182, 182, int(255 * 0.9 * line_alpha)))
