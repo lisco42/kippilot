@@ -99,7 +99,8 @@ sections:
   - key: InteractivityTimeout
     widget: multiple_button
     title: Interactivity Timeout
-    description: How long settings stay open without a touch while driving. In Park and with the car off they stay open.
+    description: How long settings stay open without a touch while driving. In Park and with the car off they stay open. Leaving
+      Park or a warning closes them.
     options:
     - value: 0
       label: Default

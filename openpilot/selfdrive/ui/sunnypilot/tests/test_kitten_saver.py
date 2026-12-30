@@ -188,7 +188,7 @@ class TestParkUpdate(ParkCase):
     DeviceSP.set_park_update(self.ui, True)
     assert self.ui.park_update_active
     self.ui.params.put_bool.assert_called_once_with("OffroadMode", True)
-    DeviceSP.end_park_update_when_off(self.ui)
+    DeviceSP.track_park_update(self.ui)
     assert self.ui.park_update_active  # the car is still on
     DeviceSP.set_park_update(self.ui, False)
     assert not self.ui.park_update_active
@@ -215,9 +215,21 @@ class TestParkUpdate(ParkCase):
   def test_turning_the_car_off_ends_it(self):
     DeviceSP.set_park_update(self.ui, True)
     self.ui.ignition = False
-    DeviceSP.end_park_update_when_off(self.ui)
+    DeviceSP.track_park_update(self.ui)
     assert not self.ui.park_update_active
     self.ui.params.put_bool.assert_called_with("OffroadMode", False)
+
+  def test_leaving_always_offroad_elsewhere_ends_it(self):
+    DeviceSP.set_park_update(self.ui, True)
+    DeviceSP.track_park_update(self.ui)
+    assert self.ui.park_update_active  # still on its way offroad
+    for self.ui.started, active in ((False, True), (True, False)):
+      DeviceSP.track_park_update(self.ui)
+      assert self.ui.park_update_active == active
+    self.ui.params.put_bool.assert_called_once_with("OffroadMode", True)  # the user's own setting is left alone
+    self.ui.ignition = False
+    DeviceSP.track_park_update(self.ui)
+    self.ui.params.put_bool.assert_called_once()
 
   def test_settings_keep_the_screen_on(self):
     self.ui.ignition, self.ui.settings_open, self.ui.updater_busy = False, lambda: True, False
@@ -231,7 +243,7 @@ class TestParkUpdate(ParkCase):
 
   def test_leaves_the_users_own_always_offroad_alone(self):
     self.ui.ignition = False
-    DeviceSP.end_park_update_when_off(self.ui)
+    DeviceSP.track_park_update(self.ui)
     self.ui.params.put_bool.assert_not_called()
 
 

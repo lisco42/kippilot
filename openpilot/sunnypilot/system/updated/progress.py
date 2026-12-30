@@ -4,6 +4,7 @@ This only watches: nothing here may fail an update, so every progress step swall
 behave exactly like updated.run().
 """
 import contextlib
+import functools
 import io
 import json
 import os
@@ -25,6 +26,16 @@ UNITS = {"bytes": 1.0, "KiB": 2.**10, "MiB": 2.**20, "GiB": 2.**30}
 GIT_RE = re.compile(r"(Receiving objects|Resolving deltas|Updating files):\s+(\d+)% \(\d+/\d+\)(?:, ([\d.]+) (bytes|KiB|MiB|GiB))?")
 AGNOS_RE = re.compile(r"Installing (\S+): (\d+)")
 POINTER_RE = re.compile(rb"\Aversion https://git-lfs\S+\noid sha256:([0-9a-f]{64})\nsize (\d+)\n\Z")
+
+
+def _never_fails(f):
+  @functools.wraps(f)
+  def wrapper(*args):
+    try:
+      f(*args)
+    except Exception:
+      cloudlog.exception("update progress failed")
+  return wrapper
 
 
 class _Tee(io.TextIOBase):
@@ -64,6 +75,7 @@ class UpdateProgress:
       cloudlog.exception("update progress failed")
 
   # step 1: code. git knows the share of objects and the bytes so far, but not the total size
+  @_never_fails
   def _on_git(self, text: str) -> None:
     m = GIT_RE.search(text)
     if m is None:
@@ -186,6 +198,7 @@ class UpdateProgress:
     except Exception:
       cloudlog.exception("update progress failed")
 
+    @_never_fails
     def on_text(text):
       m = AGNOS_RE.search(text)
       if m and m[1] in sizes:
@@ -202,6 +215,7 @@ class UpdateProgress:
     finally:
       agnos.StreamingDecompressor = original
 
+  @_never_fails
   def _on_system_download(self, done: int, total: str | None) -> None:
     size = f"{done / MB:.0f} of {int(total) / MB:.0f} MB" if total and total.isdigit() else f"{done / MB:.0f} MB so far"
     self._show(f"3/3 system {size}")

@@ -426,7 +426,7 @@ class Device(DeviceSP):
     keep_screen_on = False
     if gui_app.sunnypilot_ui():
       touched = ignition_just_turned_off or any(ev.left_down for ev in gui_app.mouse_events)
-      DeviceSP.end_park_update_when_off(ui_state)
+      DeviceSP.track_park_update(ui_state)
       now = time.monotonic()
       keep_screen_on = DeviceSP.update_screensaver(self, ui_state, touched, self._awake, now)
       keep_screen_on |= self._awake and DeviceSP.settings_hold_screen(self, ui_state, now)

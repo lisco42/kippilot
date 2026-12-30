@@ -52,7 +52,7 @@ class DisplayLayout(Widget):
       param="InteractivityTimeout",
       title=lambda: tr("Interactivity Timeout"),
       description=lambda: tr("How long settings stay open without a touch while driving." +
-                             "<br>In Park and with the car off they stay open."),
+                             "<br>In Park and with the car off they stay open. Leaving Park or a warning closes them."),
       min_value=0,
       max_value=120,
       value_change_step=10,

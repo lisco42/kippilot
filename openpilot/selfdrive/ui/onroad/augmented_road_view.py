@@ -9,7 +9,7 @@ from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.kitten_renderer import KittenRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
@@ -58,19 +58,30 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.kitten_renderer = KittenRenderer(visible_when=lambda: ui_state.started)
     self._logged_overlay_failures: set[str] = set()
 
-  def _safe_overlay(self, name: str, render_fn) -> None:
-    # The ui process runs with restart_if_crash=True and the UI render loop only catches
-    # KeyboardInterrupt, so an uncaught exception in any onroad overlay kills ui, manager
-    # restarts it, it hits the same onroad state and re-crashes -> a boot/restart loop that
-    # presents as "bootloops when connected to the car". Catch per-overlay so one bad widget
-    # degrades to a logged, skipped frame; the colored state border (drawn outside this block)
-    # always survives. The offending overlay name is logged once to swaglog.
+  def _safe_overlay(self, name: str, render_fn) -> bool:
+    # The render loop only catches KeyboardInterrupt and manager does not restart a crashed ui, so an
+    # exception in one overlay would leave the screen dead until a reboot. Catch it per overlay instead:
+    # one bad widget is logged once and skipped, and the colored border outside this block always survives.
     try:
       render_fn()
+      return True
     except Exception:
       if name not in self._logged_overlay_failures:
         cloudlog.exception(f"onroad overlay '{name}' raised; skipping it (logged once)")
         self._logged_overlay_failures.add(name)
+      return False
+
+  def _draw_plain_alert(self) -> None:
+    # kp: when the alert widget itself fails, the driver still has to see the alert
+    ss = ui_state.sm["selfdriveState"]
+    if ss.alertSize == 0:
+      return
+    r = self._content_rect
+    box = rl.Rectangle(r.x, r.y + r.height - 300, r.width, 300)
+    rl.draw_rectangle_rec(box, rl.Color(200, 0, 0, 255))
+    font = gui_app.font(FontWeight.BOLD)
+    for i, text in enumerate((ss.alertText1, ss.alertText2)):
+      rl.draw_text_ex(font, text, rl.Vector2(box.x + 300, box.y + 50 + i * 110), 80, 0, rl.WHITE)  # right of the kitten
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -106,7 +117,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # a logged, skipped frame instead of crash-looping the ui process (see _safe_overlay).
     self._safe_overlay("model", lambda: self.model_renderer.render(self._content_rect))
     self._safe_overlay("hud", lambda: self._hud_renderer.render(self._content_rect))
-    self._safe_overlay("alert", lambda: self.alert_renderer.render(self._content_rect))
+    if not self._safe_overlay("alert", lambda: self.alert_renderer.render(self._content_rect)):
+      self._safe_overlay("plain alert", self._draw_plain_alert)
     self._safe_overlay("kitten", lambda: self.kitten_renderer.render(self._content_rect))
     self._safe_overlay("confidence_ball", lambda: AugmentedRoadViewSP.render_confidence_ball(self, self._content_rect,
                                                                                      getattr(self._hud_renderer, '_torque_bar', None)))

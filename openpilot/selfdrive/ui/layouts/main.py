@@ -1,11 +1,13 @@
 import raylib_nb as rl
 from enum import IntEnum
 import openpilot.cereal.messaging as messaging
+from opendbc.car.structs import car
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.layouts.sidebar import Sidebar, SIDEBAR_WIDTH
 from openpilot.selfdrive.ui.layouts.home import HomeLayout
 from openpilot.selfdrive.ui.layouts.settings.settings import SettingsLayout, PanelType
+from openpilot.selfdrive.ui.onroad.alert_renderer import AlertStatus, get_alert
 from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
@@ -15,6 +17,8 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.layouts.settings.settings import SettingsLayoutSP as SettingsLayout
   from openpilot.selfdrive.ui.sunnypilot.layouts.home import HomeLayoutSP as HomeLayout
 from openpilot.selfdrive.ui.sunnypilot.ui_state import DeviceSP
+
+GearShifter = car.CarState.GearShifter
 
 
 class MainState(IntEnum):
@@ -32,6 +36,8 @@ class MainLayout(Widget):
     self._sidebar = Sidebar()
     self._current_mode = MainState.HOME
     self._prev_onroad = False
+    self._out_of_park = False
+    self._prev_alert: tuple | None = None
 
     # Initialize layouts
     self._home_layout = HomeLayout()
@@ -73,6 +79,7 @@ class MainLayout(Widget):
       layout.set_click_callback(self._on_onroad_clicked)
 
     device.add_interactive_timeout_callback(self._on_interactive_timeout)
+    gui_app.add_nav_stack_tick(self._uncover_road)  # also runs while a dialog is on top
     ui_state.settings_open = lambda: self._current_mode == MainState.SETTINGS
     # kp: never cover settings, onboarding or a dialog
     ui_state.screensaver_allowed = lambda: self._current_mode != MainState.SETTINGS and gui_app.get_active_widget() == self
@@ -91,6 +98,24 @@ class MainLayout(Widget):
       # kp: "Update with Car On" goes offroad from the software page, so stay on it
       if not (ui_state.park_update_active and self._current_mode == MainState.SETTINGS):
         self._set_mode_for_state()
+
+  def _uncover_road(self):
+    """kp: settings and dialogs must not hide the road or an alert, so leaving Park or a new warning on the road closes them"""
+    # the last known gear, so settings stay usable in Park even when something is broken
+    out_of_park = (ui_state.started and ui_state.received_since_started("carState") and
+                   ui_state.sm["carState"].gearShifter not in (GearShifter.park, GearShifter.unknown))
+    alert = get_alert(ui_state.sm) if out_of_park else None
+    warning = (alert.status, alert.alert_type or alert.text1) if alert is not None and alert.status != AlertStatus.normal else None
+
+    uncover = (out_of_park and not self._out_of_park) or (warning is not None and warning != self._prev_alert)
+    self._out_of_park, self._prev_alert = out_of_park, warning
+    if not uncover or not gui_app.widget_in_stack(self) or gui_app.widget_in_stack(self._onboarding_window):
+      return
+
+    if gui_app.get_active_widget() != self:
+      gui_app.pop_widgets_to(self, instant=True)
+    if self._current_mode == MainState.SETTINGS:
+      self._set_mode_for_state()
 
   def _on_interactive_timeout(self):
     # kp: settings only time out while driving, where they would hide the road and alerts

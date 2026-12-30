@@ -114,6 +114,13 @@ class TestUpdateProgress(OpenpilotTestCase):
       print("Installing unknown: 7")
     assert params.unpacked == ["", "3/3 system 0%", "3/3 system 20%, 1.0 of 5.0 GB", "3/3 system 60%, 3.0 of 5.0 GB"]
 
+  def test_odd_manifests_do_not_matter(self):
+    manifest = self.dir / "agnos.json"
+    for size in (0, "big", None):
+      manifest.write_text(json.dumps([{"name": "boot", "size": size}]))
+      with UpdateProgress(FakeParams(), str(self.dir)).system(str(manifest)):
+        print("Installing boot: 50")
+
   def test_system_download_counts_and_restores(self):
     from openpilot.common.hardware.comma import agnos
 

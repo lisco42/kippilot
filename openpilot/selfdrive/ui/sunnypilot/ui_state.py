@@ -61,6 +61,7 @@ class UIStateSP:
     self.screensaver_allowed: Callable[[], bool] | None = None
     # kp: Always Offroad was turned on by "Update with Car On", so it ends by itself
     self.park_update_active: bool = False
+    self.park_update_offroad: bool = False  # it has gone offroad since START
     # kp: set by the main layout
     self.settings_open: Callable[[], bool] | None = None
     self.updater_busy: bool = False
@@ -218,7 +219,7 @@ class UIStateSP:
     self.boot_offroad_mode = self.params.get("DeviceBootMode", return_default=True)
     self.always_offroad = self.params.get_bool("OffroadMode")
     self.screensaver_enabled = self.params.get_bool("ScreenSaverEnabled") and not self.screensaver.failed
-    self.updater_busy = (self.params.get("UpdaterState") or "idle") != "idle"
+    self.updater_busy = self.params.get("UpdaterState") in ("downloading...", "finalizing update...")
     self.screensaver_delay = self.params.get("ScreenSaverDelay", return_default=True)
 
     if not self._sp_initialized:
@@ -305,13 +306,19 @@ class DeviceSP:
     if on and not DeviceSP.parked(_ui_state):
       return
     _ui_state.params.put_bool("OffroadMode", on)
-    _ui_state.park_update_active = on
+    _ui_state.park_update_active, _ui_state.park_update_offroad = on, False
 
   @staticmethod
-  def end_park_update_when_off(_ui_state) -> None:
-    """kp: with the car off it is offroad anyway, so the next drive starts normally even if Exit was never tapped"""
-    if _ui_state.park_update_active and not _ui_state.ignition:
+  def track_park_update(_ui_state) -> None:
+    """kp: ends it with the car off, so the next drive starts normally even if Exit was never tapped"""
+    if not _ui_state.park_update_active:
+      return
+    if not _ui_state.ignition:
       DeviceSP.set_park_update(_ui_state, False)
+    elif not _ui_state.started:
+      _ui_state.park_update_offroad = True
+    elif _ui_state.park_update_offroad:  # onroad again: Always Offroad was turned off somewhere else
+      _ui_state.park_update_active = _ui_state.park_update_offroad = False
 
   def settings_hold_screen(self, _ui_state, now: float) -> bool:
     """kp: with the car off, an open settings page keeps the screen on while an update runs, else for SETTINGS_SCREEN_ON"""
