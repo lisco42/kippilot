@@ -86,6 +86,7 @@ class FontWeight(StrEnum):
   SEMI_BOLD = "Inter-SemiBold.ttf"
   UNIFONT = "unifont.otf"
   AUDIOWIDE = "Audiowide-Regular.ttf"
+  MONO = "JetBrainsMono-Medium.ttf"
 
   # Small UI fonts
   DISPLAY_REGULAR = "Inter-Regular.ttf"
