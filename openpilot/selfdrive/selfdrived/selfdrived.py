@@ -162,7 +162,7 @@ class SelfdriveD:
     self.ignored_processes = {'mapd', }
 
     # Determine startup event
-    self.startup_event = EventName.startup  # kp: never the "branch is not tested" one, it worries passengers
+    self.startup_event = EventName.startupMaster  # kp: the custom branch message
     if HARDWARE.get_device_type() == 'mici':
       self.startup_event = None
     if not car_recognized:

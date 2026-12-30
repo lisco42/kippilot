@@ -38,6 +38,9 @@ ALERT_COLORS = {
   AlertStatus.critical: rl.Color(0xC9, 0x22, 0x31, 0xF1),    # #C92231 with alpha 0xF1
 }
 
+CUSTOM_BRANCH_ALERT = "startupMaster/"
+CUSTOM_BRANCH_COLOR = rl.Color(0x6A, 0x2B, 0xC0, 0xF1)  # kp: purple, only for the startup message
+
 
 @dataclass
 class Alert:
@@ -148,6 +151,8 @@ class AlertRenderer(Widget):
 
   def _draw_background(self, rect: rl.Rectangle, alert: Alert) -> None:
     color = ALERT_COLORS.get(alert.status, ALERT_COLORS[AlertStatus.normal])
+    if alert.alert_type.startswith(CUSTOM_BRANCH_ALERT):
+      color = CUSTOM_BRANCH_COLOR
 
     if alert.size != AlertSize.full:
       roundness = ALERT_BORDER_RADIUS / (min(rect.width, rect.height) / 2)
