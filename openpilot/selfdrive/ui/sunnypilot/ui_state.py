@@ -22,9 +22,10 @@ MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemSt
 
 ONROAD_BRIGHTNESS_TIMER_PAUSED = -1
 
-# kp: the screen saver only covers the driving screen while all of these are live and say the car is parked
+# kp: the car only counts as parked while all of these are live and say so
 GearShifter = car.CarState.GearShifter
-SCREENSAVER_PARK_SERVICES = ("carState", "selfdriveState", "selfdriveStateSP")
+SETTINGS_SCREEN_ON = 600  # seconds
+PARK_SERVICES = ("carState", "selfdriveState", "selfdriveStateSP")
 
 
 class OnroadTimerStatus(Enum):
@@ -58,6 +59,11 @@ class UIStateSP:
     self.screensaver_delay: int = 30
     # kp: set by the main layout; says whether the screen saver may cover what is on screen now
     self.screensaver_allowed: Callable[[], bool] | None = None
+    # kp: Always Offroad was turned on by "Update with Car On", so it ends by itself
+    self.park_update_active: bool = False
+    # kp: set by the main layout
+    self.settings_open: Callable[[], bool] | None = None
+    self.updater_busy: bool = False
 
     self.active_bundle = None
     self.model_runner_tinygrad: bool = False
@@ -212,6 +218,7 @@ class UIStateSP:
     self.boot_offroad_mode = self.params.get("DeviceBootMode", return_default=True)
     self.always_offroad = self.params.get_bool("OffroadMode")
     self.screensaver_enabled = self.params.get_bool("ScreenSaverEnabled") and not self.screensaver.failed
+    self.updater_busy = (self.params.get("UpdaterState") or "idle") != "idle"
     self.screensaver_delay = self.params.get("ScreenSaverDelay", return_default=True)
 
     if not self._sp_initialized:
@@ -274,19 +281,43 @@ class DeviceSP:
     self._screensaver_idle_since: float = 0.0
 
   @staticmethod
+  def parked(_ui_state) -> bool:
+    """kp: live data says the car is on, in Park, standing still, with nothing engaged. Anything missing or stale means no"""
+    sm = _ui_state.sm
+    if not _ui_state.started or not all(sm.alive[s] and sm.valid[s] and _ui_state.received_since_started(s) for s in PARK_SERVICES):
+      return False
+
+    ss, CS = sm["selfdriveState"], sm["carState"]
+    active = ss.enabled or ss.active or sm["selfdriveStateSP"].mads.active
+    return CS.gearShifter == GearShifter.park and abs(CS.vEgo) < 0.1 and not active
+
+  @staticmethod
   def screensaver_context(_ui_state) -> str | None:
     """kp: "off" with the car off, "park" when parked with nothing to show, otherwise None: the driving screen must be visible"""
     if not _ui_state.ignition:
       return "off"
+    no_alert = _ui_state.sm["selfdriveState"].alertSize == log.SelfdriveState.AlertSize.none
+    return "park" if DeviceSP.parked(_ui_state) and no_alert else None
 
-    sm = _ui_state.sm
-    if not _ui_state.started or not all(sm.alive[s] and sm.valid[s] and _ui_state.received_since_started(s) for s in SCREENSAVER_PARK_SERVICES):
-      return None
+  @staticmethod
+  def set_park_update(_ui_state, on: bool) -> None:
+    """kp: updates only run offroad, so updating with the car on means going offroad in Park. Refuses to start anywhere else"""
+    if on and not DeviceSP.parked(_ui_state):
+      return
+    _ui_state.params.put_bool("OffroadMode", on)
+    _ui_state.park_update_active = on
 
-    ss, CS = sm["selfdriveState"], sm["carState"]
-    active = ss.enabled or ss.active or sm["selfdriveStateSP"].mads.active
-    parked = CS.gearShifter == GearShifter.park and abs(CS.vEgo) < 0.1
-    return "park" if parked and not active and ss.alertSize == log.SelfdriveState.AlertSize.none else None
+  @staticmethod
+  def end_park_update_when_off(_ui_state) -> None:
+    """kp: with the car off it is offroad anyway, so the next drive starts normally even if Exit was never tapped"""
+    if _ui_state.park_update_active and not _ui_state.ignition:
+      DeviceSP.set_park_update(_ui_state, False)
+
+  def settings_hold_screen(self, _ui_state, now: float) -> bool:
+    """kp: with the car off, an open settings page keeps the screen on while an update runs, else for SETTINGS_SCREEN_ON"""
+    if _ui_state.settings_open is None or not _ui_state.settings_open():
+      return False
+    return _ui_state.updater_busy or now - self._screensaver_idle_since < SETTINGS_SCREEN_ON
 
   def update_screensaver(self, _ui_state, touched: bool, awake: bool, now: float) -> bool:
     """kp: starts the screen saver after ScreenSaverDelay idle in Park or with the car off, and ends it as soon as that changes.

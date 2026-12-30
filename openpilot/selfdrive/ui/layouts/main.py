@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
 if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.layouts.settings.settings import SettingsLayoutSP as SettingsLayout
   from openpilot.selfdrive.ui.sunnypilot.layouts.home import HomeLayoutSP as HomeLayout
+from openpilot.selfdrive.ui.sunnypilot.ui_state import DeviceSP
 
 
 class MainState(IntEnum):
@@ -57,6 +58,8 @@ class MainLayout(Widget):
 
   def _render(self, _):
     self._handle_onroad_transition()
+    if self._current_mode == MainState.SETTINGS and device.timed_out:
+      self._on_interactive_timeout()  # left Park with settings still open
     self._render_main_content()
 
   def _setup_callbacks(self):
@@ -69,7 +72,8 @@ class MainLayout(Widget):
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):
       layout.set_click_callback(self._on_onroad_clicked)
 
-    device.add_interactive_timeout_callback(self._set_mode_for_state)
+    device.add_interactive_timeout_callback(self._on_interactive_timeout)
+    ui_state.settings_open = lambda: self._current_mode == MainState.SETTINGS
     # kp: never cover settings, onboarding or a dialog
     ui_state.screensaver_allowed = lambda: self._current_mode != MainState.SETTINGS and gui_app.get_active_widget() == self
     ui_state.add_on_body_changed_callbacks(self._on_body_changed)
@@ -84,6 +88,14 @@ class MainLayout(Widget):
     if ui_state.started != self._prev_onroad:
       self._prev_onroad = ui_state.started
 
+      # kp: "Update with Car On" goes offroad from the software page, so stay on it
+      if not (ui_state.park_update_active and self._current_mode == MainState.SETTINGS):
+        self._set_mode_for_state()
+
+  def _on_interactive_timeout(self):
+    # kp: settings only time out while driving, where they would hide the road and alerts
+    driving = ui_state.started and not DeviceSP.parked(ui_state)
+    if self._current_mode != MainState.SETTINGS or driving:
       self._set_mode_for_state()
 
   def _set_mode_for_state(self):

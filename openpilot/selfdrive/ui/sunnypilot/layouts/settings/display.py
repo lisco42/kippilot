@@ -51,9 +51,8 @@ class DisplayLayout(Widget):
     self._interactivity_timeout = option_item_sp(
       param="InteractivityTimeout",
       title=lambda: tr("Interactivity Timeout"),
-      description=lambda: tr("Apply a custom timeout for settings UI." +
-                             "<br>This is the time after which settings UI closes automatically " +
-                             "if user is not interacting with the screen."),
+      description=lambda: tr("How long settings stay open without a touch while driving." +
+                             "<br>In Park and with the car off they stay open."),
       min_value=0,
       max_value=120,
       value_change_step=10,

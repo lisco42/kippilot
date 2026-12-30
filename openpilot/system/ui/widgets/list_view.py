@@ -292,6 +292,9 @@ class ListItem[A: ItemAction | None](Widget):
     # Cached properties for performance
     self._prev_description: str | None = self.description
 
+  def set_title(self, title: str | Callable[[], str] = ""):
+    self._title = title
+
   def show_event(self):
     super().show_event()
     self._set_description_visible(False)

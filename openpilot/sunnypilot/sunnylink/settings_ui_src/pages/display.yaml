@@ -99,8 +99,7 @@ sections:
   - key: InteractivityTimeout
     widget: multiple_button
     title: Interactivity Timeout
-    description: Apply a custom timeout for settings UI. This is the time after which settings UI closes automatically if
-      user is not interacting with the screen.
+    description: How long settings stay open without a touch while driving. In Park and with the car off they stay open.
     options:
     - value: 0
       label: Default

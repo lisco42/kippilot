@@ -7,6 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 import subprocess
 
 from openpilot.selfdrive.ui.layouts.settings.software import SoftwareLayout
+from openpilot.selfdrive.ui.sunnypilot.ui_state import DeviceSP
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app
@@ -14,7 +15,7 @@ from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
 
-from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import button_item_sp, toggle_item_sp
 from openpilot.system.ui.sunnypilot.widgets.tree_dialog import TreeOptionDialog, TreeNode, TreeFolder
 
 
@@ -38,6 +39,33 @@ class SoftwareLayoutSP(SoftwareLayout):
       callback=self._on_disable_updates_toggled,
     )
     self._scroller.add_widget(self.disable_updates_toggle)
+
+    # kp: update without turning the car off
+    self._onroad_label.set_title(lambda: tr("With the car on, updates need Park. Tap START below."))
+    self._park_update_btn = button_item_sp(lambda: tr("Update with Car On"), lambda: tr("START"), callback=self._on_park_update)
+    self._scroller.add_widget(self._park_update_btn)
+    self._scroller._items.remove(self._park_update_btn)
+    self._scroller._items.insert(self._scroller._items.index(self._onroad_label) + 1, self._park_update_btn)
+
+  def _on_park_update(self):
+    if ui_state.park_update_active:
+      DeviceSP.set_park_update(ui_state, False)
+      return
+
+    def confirmed(result):
+      if result == DialogResult.CONFIRM:
+        DeviceSP.set_park_update(ui_state, True)  # checks Park again
+
+    gui_app.push_widget(ConfirmDialog(tr("Stay in Park. Driving assistance is off until you tap Exit, install the update, or turn the car off."),
+                                      tr("Start"), callback=confirmed))
+
+  def _update_park_update(self):
+    active, parked = ui_state.park_update_active, DeviceSP.parked(ui_state)
+    self._onroad_label.set_visible(ui_state.is_onroad())
+    self._park_update_btn.set_visible(ui_state.is_onroad() or active)
+    self._park_update_btn.action_item.set_enabled(active or parked)
+    self._park_update_btn.action_item.set_text(tr("EXIT") if active else tr("START"))
+    self._park_update_btn.action_item.set_value(tr("driving assistance is off") if active else "" if parked else tr("shift to Park first"))
 
   def _handle_reboot(self, result):
     if result == DialogResult.CONFIRM:
@@ -88,6 +116,9 @@ class SoftwareLayoutSP(SoftwareLayout):
 
   def _update_state(self):
     super()._update_state()
+    self._update_park_update()
+    if ui_state.params.get("UpdaterState") == "downloading..." and (progress := ui_state.params.get("UpdaterProgress")):
+      self._download_btn.action_item.set_value(progress)  # kp
     show_advanced = ui_state.params.get_bool("ShowAdvancedControls")
     self.disable_updates_toggle.action_item.set_enabled(ui_state.is_offroad())
     self.disable_updates_toggle.set_visible(show_advanced)

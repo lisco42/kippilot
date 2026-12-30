@@ -47,7 +47,7 @@ class FakeSaver:
     self.is_active = False
 
 
-class TestKittenSaverTrigger(OpenpilotTestCase):
+class ParkCase(OpenpilotTestCase):
   def setUp(self):
     super().setUp()
     self.app = FakeApp()
@@ -77,6 +77,8 @@ class TestKittenSaverTrigger(OpenpilotTestCase):
     self.step(30.1)
     assert self.showing
 
+
+class TestKittenSaverTrigger(ParkCase):
   def test_starts_after_the_delay_in_park(self):
     self.step()
     self.step(29)
@@ -175,6 +177,62 @@ class TestKittenSaverTrigger(OpenpilotTestCase):
     self.sm.data["carState"].gearShifter = Gear.drive
     self.step(0.05)
     assert not self.showing
+
+
+class TestParkUpdate(ParkCase):
+  def setUp(self):
+    super().setUp()
+    self.ui.params, self.ui.park_update_active = mock.Mock(), False
+
+  def test_starts_and_exits_in_park(self):
+    DeviceSP.set_park_update(self.ui, True)
+    assert self.ui.park_update_active
+    self.ui.params.put_bool.assert_called_once_with("OffroadMode", True)
+    DeviceSP.end_park_update_when_off(self.ui)
+    assert self.ui.park_update_active  # the car is still on
+    DeviceSP.set_park_update(self.ui, False)
+    assert not self.ui.park_update_active
+    self.ui.params.put_bool.assert_called_with("OffroadMode", False)
+
+  @parameterized.expand([("drive",), ("moving",), ("enabled",), ("lateral",), ("stale",), ("not_started",)])
+  def test_refuses_outside_park(self, case):
+    if case == "drive":
+      self.sm.data["carState"].gearShifter = Gear.drive
+    elif case == "moving":
+      self.sm.data["carState"].vEgo = 1.0
+    elif case == "enabled":
+      self.sm.data["selfdriveState"].enabled = True
+    elif case == "lateral":
+      self.sm.data["selfdriveStateSP"].mads.active = True
+    elif case == "stale":
+      self.sm.alive["carState"] = False
+    else:
+      self.ui.started = False
+    DeviceSP.set_park_update(self.ui, True)
+    assert not self.ui.park_update_active
+    self.ui.params.put_bool.assert_not_called()
+
+  def test_turning_the_car_off_ends_it(self):
+    DeviceSP.set_park_update(self.ui, True)
+    self.ui.ignition = False
+    DeviceSP.end_park_update_when_off(self.ui)
+    assert not self.ui.park_update_active
+    self.ui.params.put_bool.assert_called_with("OffroadMode", False)
+
+  def test_settings_keep_the_screen_on(self):
+    self.ui.ignition, self.ui.settings_open, self.ui.updater_busy = False, lambda: True, False
+    self.step(touched=True)
+    assert self.device.settings_hold_screen(self.ui, self.now + 599)
+    assert not self.device.settings_hold_screen(self.ui, self.now + 601)
+    self.ui.updater_busy = True
+    assert self.device.settings_hold_screen(self.ui, self.now + 6000)
+    self.ui.settings_open = lambda: False
+    assert not self.device.settings_hold_screen(self.ui, self.now)
+
+  def test_leaves_the_users_own_always_offroad_alone(self):
+    self.ui.ignition = False
+    DeviceSP.end_park_update_when_off(self.ui)
+    self.ui.params.put_bool.assert_not_called()
 
 
 class TestKittenSaver(OpenpilotTestCase):
