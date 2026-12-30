@@ -244,10 +244,10 @@ class TestKittenSaver(OpenpilotTestCase):
 
   def test_poses_keep_their_size(self):
     for left in (True, False):
-      for stride in (True, False):
-        for tail in (True, False):
-          lines = kitten_lines(left, "o.o", stride, tail)
-          assert [len(line) for line in lines] == [11] * 4
+      for tail in (True, False):
+        lines = kitten_lines(left, "o.o", tail)
+        assert [len(line) for line in lines] == [11] * 4
+        assert "(__ __)" in lines[3]  # the feet never change
 
   def test_an_hour_stays_on_screen_and_keeps_playing(self):
     s = self.saver()

@@ -23,14 +23,13 @@ CROUCH_TIME = 0.45
 BAT_COOLDOWN = 0.7  # one swat per catch, even while the ball rolls past the kitten
 
 
-def kitten_lines(facing_left: bool, eyes: str, stride: bool, tail_up: bool) -> tuple[str, ...]:
-  """All poses are 4 lines of 11 columns, so the block never shifts between frames."""
-  paws = "(_/ \\_)" if stride else "(__ __)"
+def kitten_lines(facing_left: bool, eyes: str, tail_up: bool) -> tuple[str, ...]:
+  """All poses are 4 lines of 11 columns, so the block never shifts between frames. The feet stay still on purpose."""
   if facing_left:
     tail = ("//", "// ") if tail_up else ("\\\\", "// ")
-    return ("  /\\_/\\    ", f"=( {eyes} )=  ", f" )'   '( {tail[0]}", f" {paws}{tail[1]}")
+    return ("  /\\_/\\    ", f"=( {eyes} )=  ", f" )'   '( {tail[0]}", f" (__ __){tail[1]}")
   tail = ("\\\\", " \\\\") if tail_up else ("//", " \\\\")
-  return ("    /\\_/\\  ", f"  =( {eyes} )=", f"{tail[0]} )'   '( ", f"{tail[1]}{paws} ")
+  return ("    /\\_/\\  ", f"  =( {eyes} )=", f"{tail[0]} )'   '( ", f"{tail[1]}(__ __) ")
 
 
 class KittenSaver(ScreenSaverSP):
@@ -177,14 +176,13 @@ class KittenSaver(ScreenSaverSP):
   def _pose(self) -> tuple[tuple[str, ...], float, float]:
     """the kitten's lines and its x, y offset"""
     moving = math.hypot(*self._cat_v) > 60 * self._scale
-    step = int(self._t * 9) % 2 == 0
     if self._mode == "nap":
-      return kitten_lines(self._facing_left, "-.-", False, True), 0.0, math.sin(self._t * 2) * 3 * self._scale
+      return kitten_lines(self._facing_left, "-.-", True), 0.0, math.sin(self._t * 2) * 3 * self._scale
     if self._mode == "crouch":  # the wiggle before a pounce
-      return kitten_lines(self._facing_left, "O.O", False, step), math.sin(self._t * 45) * 6 * self._scale, 8 * self._scale
+      return kitten_lines(self._facing_left, "O.O", int(self._t * 9) % 2 == 0), math.sin(self._t * 45) * 6 * self._scale, 8 * self._scale
     eyes = "^.^" if self._t < self._happy_until else "-.-" if self._t % 4.0 < 0.15 else "o.o"
     hop = -abs(math.sin(self._t * 14)) * 16 * self._scale if moving else 0.0
-    return kitten_lines(self._facing_left, eyes, moving and step, int(self._t * 4) % 2 == 0), 0.0, hop
+    return kitten_lines(self._facing_left, eyes, int(self._t * 4) % 2 == 0), 0.0, hop
 
   def _render(self, rect: rl.Rectangle):
     assert self._font is not None  # set by initialize
