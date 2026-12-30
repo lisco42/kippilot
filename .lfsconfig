@@ -1,5 +1,6 @@
 [lfs]
 	url = https://huggingface.co/sunnypilot/sunnypilot-lfs.git/info/lfs
 	pushurl = https://huggingface.co/sunnypilot/sunnypilot-lfs.git/info/lfs
-
+	# kp: 764 MB model for comma's external GPU, unused on this fork's comma 3X
+	fetchexclude = openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl
 	locksverify = false
