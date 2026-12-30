@@ -64,12 +64,24 @@ class DisplayLayout(Widget):
     self._screensaver_toggle = toggle_item_sp(
       param="ScreenSaverEnabled",
       title=lambda: tr("Screen Saver"),
-      description=lambda: tr("Show a screen saver when the device is offroad and idle, instead of turning the screen off."),
+      description=lambda: tr("Show a kitten chasing a ball of yarn when the screen is idle in Park or with the car off. " +
+                             "It closes when you touch the screen, leave Park, or an alert appears."),
+    )
+    self._screensaver_delay = option_item_sp(
+      param="ScreenSaverDelay",
+      title=lambda: tr("Screen Saver Delay"),
+      description=lambda: tr("How long the screen has to be idle before the screen saver starts."),
+      min_value=10,
+      max_value=120,
+      value_change_step=10,
+      label_callback=lambda value: f"{value} s",
+      inline=True
     )
     self._screensaver_timeout = option_item_sp(
       param="ScreenSaverTimeout",
       title=lambda: tr("Screen Saver Duration"),
-      description=lambda: tr("How long the screen saver runs before the screen turns off."),
+      description=lambda: tr("With the car off, how long the screen saver runs before the screen turns off. " +
+                             "In Park it runs until you leave Park."),
       min_value=60,
       max_value=600,
       value_change_step=60,
@@ -80,6 +92,7 @@ class DisplayLayout(Widget):
       self._onroad_brightness_timer,
       self._interactivity_timeout,
       self._screensaver_toggle,
+      self._screensaver_delay,
       self._screensaver_timeout,
     ]
     return items
@@ -103,6 +116,7 @@ class DisplayLayout(Widget):
     brightness_val = self._onroad_brightness.action_item.current_value
     self._onroad_brightness_timer.action_item.set_enabled(brightness_val not in (OnroadBrightness.AUTO, OnroadBrightness.AUTO_DARK))
 
+    self._screensaver_delay.set_visible(self._screensaver_toggle.action_item.get_state())
     self._screensaver_timeout.set_visible(self._screensaver_toggle.action_item.get_state())
 
   def _render(self, rect):

@@ -419,7 +419,12 @@ class Device(DeviceSP):
         callback()
     self._prev_timed_out = interaction_timeout
 
-    self._set_awake(ui_state.ignition or not interaction_timeout or PC)
+    screensaver_pending = False
+    if gui_app.sunnypilot_ui():
+      touched = ignition_just_turned_off or any(ev.left_down for ev in gui_app.mouse_events)
+      screensaver_pending = DeviceSP.update_screensaver(self, ui_state, touched, self._awake, time.monotonic())
+
+    self._set_awake(ui_state.ignition or not interaction_timeout or screensaver_pending or PC)
 
   def _set_awake(self, on: bool, _ui_state=None):
     # screensaver holds _awake True, so waking is not a state change

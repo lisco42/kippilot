@@ -63,6 +63,11 @@ class ScreenSaverSP(Widget):
     gui_app.pop_widget()
     return super()._handle_mouse_release(mouse_pos)
 
+  def _update_timeout(self):
+    if self._start_time and time.monotonic() - self._start_time > self._screensaver_timeout:
+      self._dismiss = True
+      self._start_time = None
+
   def _update_state(self):
     super()._update_state()
 
@@ -71,9 +76,7 @@ class ScreenSaverSP(Widget):
     self.logo_width = text_size.x
     self.logo_height = text_size.y
 
-    if self._start_time and time.monotonic() - self._start_time > self._screensaver_timeout:
-      self._dismiss = True
-      self._start_time = None
+    self._update_timeout()
 
     dt = rl.get_frame_time()
 

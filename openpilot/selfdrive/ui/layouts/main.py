@@ -70,6 +70,8 @@ class MainLayout(Widget):
       layout.set_click_callback(self._on_onroad_clicked)
 
     device.add_interactive_timeout_callback(self._set_mode_for_state)
+    # kp: never cover settings, onboarding or a dialog
+    ui_state.screensaver_allowed = lambda: self._current_mode != MainState.SETTINGS and gui_app.get_active_widget() == self
     ui_state.add_on_body_changed_callbacks(self._on_body_changed)
 
   def _update_layout_rects(self):

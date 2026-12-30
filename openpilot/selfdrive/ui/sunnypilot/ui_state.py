@@ -15,12 +15,16 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBri
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
 from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
+from openpilot.system.ui.sunnypilot.widgets.kitten_saver import KittenSaver
 
 OpenpilotState = log.SelfdriveState.OpenpilotState
 MADSState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
 
 ONROAD_BRIGHTNESS_TIMER_PAUSED = -1
+
+# kp: the screen saver only covers the driving screen while all of these are live and say the car is parked
+GearShifter = car.CarState.GearShifter
+SCREENSAVER_PARK_SERVICES = ("carState", "selfdriveState", "selfdriveStateSP")
 
 
 class OnroadTimerStatus(Enum):
@@ -49,8 +53,11 @@ class UIStateSP:
 
     self.sunnylink_state = SunnylinkState()
 
-    self.screensaver = ScreenSaverSP(params=self.params)
+    self.screensaver = KittenSaver(params=self.params)
     self.screensaver_enabled: bool = False
+    self.screensaver_delay: int = 30
+    # kp: set by the main layout; says whether the screen saver may cover what is on screen now
+    self.screensaver_allowed: Callable[[], bool] | None = None
 
     self.active_bundle = None
     self.model_runner_tinygrad: bool = False
@@ -204,7 +211,8 @@ class UIStateSP:
     self.turn_signals = self.params.get_bool("ShowTurnSignals")
     self.boot_offroad_mode = self.params.get("DeviceBootMode", return_default=True)
     self.always_offroad = self.params.get_bool("OffroadMode")
-    self.screensaver_enabled = self.params.get_bool("ScreenSaverEnabled")
+    self.screensaver_enabled = self.params.get_bool("ScreenSaverEnabled") and not self.screensaver.failed
+    self.screensaver_delay = self.params.get("ScreenSaverDelay", return_default=True)
 
     if not self._sp_initialized:
       self._sp_initialized = True
@@ -262,6 +270,49 @@ class UIStateSP:
 class DeviceSP:
   def __init__(self):
     self._blocked_by_screensaver: bool = False
+    self._screensaver_context: str | None = None
+    self._screensaver_idle_since: float = 0.0
+
+  @staticmethod
+  def screensaver_context(_ui_state) -> str | None:
+    """kp: "off" with the car off, "park" when parked with nothing to show, otherwise None: the driving screen must be visible"""
+    if not _ui_state.ignition:
+      return "off"
+
+    sm = _ui_state.sm
+    if not _ui_state.started or not all(sm.alive[s] and sm.valid[s] and _ui_state.received_since_started(s) for s in SCREENSAVER_PARK_SERVICES):
+      return None
+
+    ss, CS = sm["selfdriveState"], sm["carState"]
+    active = ss.enabled or ss.active or sm["selfdriveStateSP"].mads.active
+    parked = CS.gearShifter == GearShifter.park and abs(CS.vEgo) < 0.1
+    return "park" if parked and not active and ss.alertSize == log.SelfdriveState.AlertSize.none else None
+
+  def update_screensaver(self, _ui_state, touched: bool, awake: bool, now: float) -> bool:
+    """kp: starts the screen saver after ScreenSaverDelay idle in Park or with the car off, and ends it as soon as that changes.
+    Returns True while the screen has to stay on because the screen saver is still to come."""
+    context = self.screensaver_context(_ui_state)
+    changed = context != self._screensaver_context
+    self._screensaver_context = context
+    if changed or touched:
+      self._screensaver_idle_since = now
+
+    saver = _ui_state.screensaver
+    if gui_app.widget_in_stack(saver):
+      if changed or context is None or saver.failed:
+        self.dismiss_screensaver(_ui_state)
+      return False
+
+    if not _ui_state.screensaver_enabled or saver.failed or context is None or not awake or _ui_state.screensaver_allowed is None:
+      return False
+
+    if now - self._screensaver_idle_since < _ui_state.screensaver_delay:
+      return context == "off"
+
+    if _ui_state.screensaver_allowed():
+      saver.initialize(run_forever=context == "park")
+      gui_app.push_widget(saver)
+    return False
 
   def _set_awake(self, on: bool, _ui_state):
     self._blocked_by_screensaver = False
@@ -283,8 +334,8 @@ class DeviceSP:
       _ui_state.params.put_bool("OffroadMode", True)
 
   def dismiss_screensaver(self, _ui_state) -> None:
-    if gui_app.get_active_widget() == _ui_state.screensaver:
-      gui_app.pop_widget()
+    if gui_app.widget_in_stack(_ui_state.screensaver):  # kp: also from under a dialog, so it can't resurface while driving
+      gui_app.pop_widget(gui_app._nav_stack.index(_ui_state.screensaver))
     self._blocked_by_screensaver = False
 
   @staticmethod
